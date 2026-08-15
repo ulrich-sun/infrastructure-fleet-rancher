@@ -1,0 +1,73 @@
+name: K3s - Destroy
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Saisir DESTROY pour confirmer la destruction"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: k3s-development
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-west-2
+  TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+  TF_IN_AUTOMATION: "true"
+  TERRAGRUNT_VERSION: "1.1.2"
+  TERRAFORM_VERSION: "1.14.6"
+  WORKING_DIRECTORY: k3s-terraform/live/development
+
+jobs:
+  destroy:
+    name: Destroy development stack
+    if: ${{ inputs.confirmation == 'DESTROY' }}
+    runs-on: ubuntu-latest
+    environment: development-destroy
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Configure AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v6.2.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Install and verify Terragrunt
+        shell: bash
+        run: |
+          set -euo pipefail
+          base_url="https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}"
+          curl -fsSLo terragrunt "${base_url}/terragrunt_linux_amd64"
+          curl -fsSLo SHA256SUMS "${base_url}/SHA256SUMS"
+          expected="$(grep 'terragrunt_linux_amd64$' SHA256SUMS | awk '{print $1}')"
+          echo "${expected}  terragrunt" | sha256sum --check
+          sudo install -m 0755 terragrunt /usr/local/bin/terragrunt
+
+      - name: Validate required variables
+        shell: bash
+        run: |
+          test -n "${TF_STATE_BUCKET}" || { echo "Missing repository variable TF_STATE_BUCKET"; exit 1; }
+          test -n "${{ vars.AWS_ROLE_ARN }}" || { echo "Missing repository variable AWS_ROLE_ARN"; exit 1; }
+
+      - name: Terragrunt init
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: terragrunt init -input=false
+
+      - name: Terragrunt destroy
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: terragrunt destroy -input=false -auto-approve

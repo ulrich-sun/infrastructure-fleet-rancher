@@ -1,0 +1,85 @@
+name: K3s - Plan and Apply
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: k3s-development
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-west-2
+  TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+  TF_IN_AUTOMATION: "true"
+  TERRAGRUNT_VERSION: "1.1.2"
+  TERRAFORM_VERSION: "1.14.6"
+  WORKING_DIRECTORY: k3s-terraform/live/development
+
+jobs:
+  apply:
+    name: Apply development stack
+    runs-on: ubuntu-latest
+    environment: development
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Configure AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v6.2.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+
+      - name: Install and verify Terragrunt
+        shell: bash
+        run: |
+          set -euo pipefail
+          base_url="https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}"
+          curl -fsSLo terragrunt "${base_url}/terragrunt_linux_amd64"
+          curl -fsSLo SHA256SUMS "${base_url}/SHA256SUMS"
+          expected="$(grep 'terragrunt_linux_amd64$' SHA256SUMS | awk '{print $1}')"
+          echo "${expected}  terragrunt" | sha256sum --check
+          sudo install -m 0755 terragrunt /usr/local/bin/terragrunt
+          terragrunt --version
+
+      - name: Validate required variables
+        shell: bash
+        run: |
+          test -n "${TF_STATE_BUCKET}" || { echo "Missing repository variable TF_STATE_BUCKET"; exit 1; }
+          test -n "${{ vars.AWS_ROLE_ARN }}" || { echo "Missing repository variable AWS_ROLE_ARN"; exit 1; }
+
+      - name: Terragrunt init
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: terragrunt init -input=false
+
+      - name: Terragrunt validate
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: terragrunt validate
+
+      - name: Terragrunt plan
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: terragrunt plan -input=false -out=tfplan
+
+      - name: Terragrunt apply
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: terragrunt apply -input=false -auto-approve tfplan
+
+      - name: Upload generated connection files
+        uses: actions/upload-artifact@v4
+        with:
+          name: k3s-development-connection-files
+          path: ${{ env.WORKING_DIRECTORY }}/generated/
+          if-no-files-found: error
+          retention-days: 1
+          include-hidden-files: true

@@ -1,0 +1,27 @@
+# Terraform et Terragrunt
+**/.terraform/*
+**/.terragrunt-cache/*
+*.tfstate
+*.tfstate.*
+.terraform.tfstate.lock.info
+*.tfplan
+
+# Variables potentiellement sensibles
+*.tfvars
+!*.tfvars.example
+
+# Cles et kubeconfigs
+**/generated/
+**/kubeconfigs/
+*.pem
+*.key
+
+# Logs
+crash.log
+crash.*.log
+terragrunt-crash-*.log
+
+# Fichiers systeme et editeurs
+.DS_Store
+Thumbs.db
+*.swp
